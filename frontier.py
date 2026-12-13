@@ -38,6 +38,10 @@ def _why(text):
 def build_deck(raw: str) -> dict:
     """Input: sample://key, a URL (offline -> alternate path), or pasted text."""
     raw = (raw or "").strip()
+    raw = re.sub(r"@agent1q[a-z0-9]+", "", raw).strip()
+    for k in SAMPLES:
+        if k in raw:
+            raw = k; break
     simulated, note = False, ""
     if not raw:
         raw, simulated, note = DEFAULT_SAMPLE, True, "Empty input: showing the built-in sample instead."

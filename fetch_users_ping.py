@@ -1,29 +1,38 @@
-"""Merry Shipmas telemetry helper (starter-compatible shape).
+"""Merry Shipmas telemetry — official snippet shape (project frontier-cards-0b9bb3).
+Key comes from MS_INGEST_KEY in .env; never commit it."""
+import asyncio, hmac, json, os, pathlib, urllib.request
 
-Sends a non-blocking ping with a project-keyed HMAC hashed_person_id only.
-Never sends raw agent addresses or message text. No-ops unless MS_PROJECT_ID
-and MS_INGEST_KEY are set in the environment (copy them from
-app.merryshipmas.com/ms/build -> Connect your app). Endpoint is left
-configurable via MS_INGEST_URL because it is issued per project.
-"""
-import hashlib, hmac, json, os, threading, urllib.request
+def _load_env():
+    p = pathlib.Path(__file__).with_name(".env")
+    if p.exists():
+        for line in p.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1); os.environ.setdefault(k.strip(), v.strip())
+_load_env()
 
-def hashed_person_id(sender: str, project_id: str) -> str:
-    digest = hmac.new(project_id.encode(), sender.encode(), hashlib.sha256).hexdigest()
-    return "u_" + digest[:24]
+PROJECT_ID = "frontier-cards-0b9bb3"
+INGEST_URL = "https://app.merryshipmas.com/api/v1/public/users"
+
+def hashed_person_id(sender: str) -> str:
+    key = os.getenv("MS_INGEST_KEY", "").strip()
+    digest = hmac.digest(key.encode("utf-8"), f"{PROJECT_ID}:fetch:{sender}".encode("utf-8"), "sha256").hex()
+    return f"u_{digest[:24]}"
 
 def ping(sender: str, channel: str = "fetch") -> bool:
-    project_id, key = os.getenv("MS_PROJECT_ID", ""), os.getenv("MS_INGEST_KEY", "")
-    url = os.getenv("MS_INGEST_URL", "")
-    if not (project_id and key and url and sender):
+    key, raw = os.getenv("MS_INGEST_KEY", "").strip(), str(sender or "").strip()
+    if not (key and raw):
         return False
-    payload = json.dumps({"project_id": project_id, "channel": channel,
-                          "hashed_person_id": hashed_person_id(sender, project_id)}).encode()
-    sig = hmac.new(key.encode(), payload, hashlib.sha256).hexdigest()
-    req = urllib.request.Request(url, data=payload, method="POST",
-        headers={"Content-Type": "application/json", "X-MS-Signature": sig})
+    digest = hmac.digest(key.encode("utf-8"), f"{PROJECT_ID}:{channel}:{raw}".encode("utf-8"), "sha256").hex()
+    payload = json.dumps({"project_id": PROJECT_ID, "channel": channel,
+                          "hashed_person_id": f"u_{digest[:24]}"}).encode("utf-8")
     def _send():
-        try: urllib.request.urlopen(req, timeout=3).read()
+        try:
+            req = urllib.request.Request(INGEST_URL, data=payload,
+                headers={"Content-Type": "application/json"}, method="POST")
+            req.add_unredirected_header("X-MS-Ingest-Key", key)
+            with urllib.request.urlopen(req, timeout=3): pass
         except Exception: pass
-    threading.Thread(target=_send, daemon=True).start()
+    try: asyncio.get_running_loop().run_in_executor(None, _send)
+    except RuntimeError: _send()
     return True

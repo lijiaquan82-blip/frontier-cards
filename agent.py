@@ -8,7 +8,15 @@ Live:     pip install -r requirements.txt && python3 agent.py
 Handler contract (per starter): acknowledge immediately, finish <20s
 (we target <1s deterministic), one real structured task, clean fallback.
 """
-import os, sys, time
+import os, sys, time, pathlib
+def _load_env():
+    p=pathlib.Path(__file__).with_name(".env")
+    if p.exists():
+        for line in p.read_text().splitlines():
+            line=line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k,v=line.split("=",1); os.environ.setdefault(k.strip(),v.strip())
+_load_env()
 from frontier import build_deck, deck_to_text
 
 ACK = "Got it — building your source-backed card deck now…"
