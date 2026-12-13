@@ -1,0 +1,2 @@
+# Only needed for live Agentverse run; demo + tests are stdlib-only.
+uagents>=0.22

@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontier Cards</title><style>
+body{font-family:system-ui,sans-serif;background:#1c1c1c;color:#f5f5f5;margin:0;padding:24px;max-width:980px;margin:auto}
+h1{margin:.2em 0}.accent{color:#84e20f}textarea{width:100%;height:150px;background:#2b2b2b;color:#fff;border:1px solid #555;border-radius:10px;padding:12px;box-sizing:border-box}
+button{background:#84e20f;border:0;padding:12px 22px;border-radius:10px;font-weight:700;cursor:pointer;margin:10px 8px 10px 0}
+button.ghost{background:#333;color:#fff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:16px}
+.card{aspect-ratio:3/4;background:#252525;border:1px solid #444;border-top:6px solid #84e20f;border-radius:14px;padding:18px;box-sizing:border-box;overflow:auto}
+.card h3{color:#84e20f;margin-top:0}.small{color:#aaa;font-size:.9em;white-space:pre-wrap}
+</style></head><body>
+<h1>Frontier <span class="accent">Cards</span></h1>
+<p>Paste a paper / announcement text (or a link) → source-backed visual card deck. No login. Sample data is labelled.</p>
+<textarea id="in">Amorphous halide solid electrolyte cycles at -50C
+Source: Nature Nanotechnology (sample data)
+2026-12-09
+Researchers built a halide-polyanion network solid electrolyte by ball milling. A laboratory all-solid-state cell cycled at -50 degrees Celsius. Another cell cycled under only 5 MPa stack pressure. Conductivity and cycle count were not disclosed in the abstract.</textarea>
+<br><button onclick="run()">Build card deck</button>
+<button class="ghost" onclick="document.getElementById('in').value='sample://sodium';run()">Try sodium sample</button>
+<button class="ghost" onclick="document.getElementById('in').value='https://example.com/paper';run()">Try link (offline fallback)</button>
+<div id="meta" class="small"></div><div id="out" class="grid"></div>
+<script>
+async function run(){
+ const r=await fetch('/api/deck',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({input:document.getElementById('in').value})});
+ const d=await r.json();
+ document.getElementById('meta').textContent=(d.simulated?'[Sample/simulated] ':'')+(d.note||'');
+ document.getElementById('out').innerHTML=d.pages.map(p=>
+  `<div class="card"><h3>${p.kind.toUpperCase()}</h3><h2>${p.headline||p.section||''}</h2><p>${(p.body||p.sub||'').replace(/\n/g,'<br>')}</p></div>`).join('')
+  +`<div class="card"><h3>SUMMARY</h3><p><b>What:</b> ${d.what_happened}</p><p><b>Source:</b> ${d.primary_source}</p><p><b>Why:</b> ${d.why_it_matters}</p><p class="small">Caveat: ${d.caveat}</p></div>`;
+}
+run();
+</script></body></html>
