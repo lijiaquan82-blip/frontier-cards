@@ -6,7 +6,11 @@ Live:     pip install -r requirements.txt && python3 agent.py
           (needs AGENT_SEED in .env; see README registration checklist)
 
 Handler contract (per starter): acknowledge immediately, finish <20s
-(we target <1s deterministic), one real structured task, clean fallback.
+one real structured task, clean fallback. Pasted text is extracted
+by DeepSeek V4.1 Flash on Nebius Token Factory (frontier.py,
+https://api.tokenfactory.nebius.com/v1, 15s timeout) when
+NEBIUS_API_KEY is set; otherwise deterministic fallback, labelled
+in the reply footer with model name + latency.
 """
 import os, sys, time, pathlib
 def _load_env():

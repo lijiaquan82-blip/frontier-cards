@@ -17,9 +17,11 @@ Researchers built a halide-polyanion network solid electrolyte by ball milling. 
 <button class="ghost" onclick="document.getElementById('in').value='sample://sodium';run()">Try sodium sample</button>
 <button class="ghost" onclick="document.getElementById('in').value='sample://solid-state';run()">Try solid-state sample</button>
 <button class="ghost" onclick="document.getElementById('in').value='https://example.com/paper';run()">Try link (offline fallback)</button>
-<div id="meta" class="small"></div><div id="out" class="grid"></div>
+<div id="meta" class="small"></div><div id="out" class="grid"></div><p class="small" id="model-footer">Model: DeepSeek V4.1 Flash 1017 fast via Nebius Token Factory (https://api.tokenfactory.nebius.com/v1) · Live agent runs DeepSeek V4.1 Flash 1017 fast on Nebius Token Factory and reports latency per reply; this static demo uses the same deck format with deterministic extraction (no API key in the browser).</p>
 <script>
-// Frontier Cards core: deterministic extraction -> card deck. No network, no keys.
+// Static demo: deterministic extraction, no network, no keys.
+// Live agent: DeepSeek V4.1 Flash 1017 fast via Nebius Token Factory
+// (https://api.tokenfactory.nebius.com/v1/chat/completions).
 // Client-side port of frontier.py (standalone GitHub Pages version).
 const SAMPLES = {
  "sample://solid-state": {

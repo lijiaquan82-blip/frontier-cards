@@ -1,5 +1,6 @@
-"""Frontier Cards core: deterministic extraction -> card deck. No network, no keys."""
-import re, json
+"""Frontier Cards core: Nebius LLM extraction for pasted text,
+deterministic fallback + samples. Key only from NEBIUS_API_KEY env."""
+import os, re, json, time, urllib.request
 from dataclasses import dataclass, asdict
 
 SAMPLES = {
@@ -20,6 +21,88 @@ SAMPLES = {
           "Shipment volume and cost were not disclosed."},
 }
 DEFAULT_SAMPLE = "sample://solid-state"
+# ------------------------------------------------- Nebius Token Factory
+# OpenAI-compatible endpoint (Nebius Power-Up requirement: public repo
+# shows endpoint + model ID). Key comes only from the environment /
+# Agentverse Secrets -- never hardcode it.
+NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1"
+NEBIUS_CHAT_URL = NEBIUS_BASE_URL + "/chat/completions"
+NEBIUS_MODEL_DISPLAY = "DeepSeek V4.1 Flash 1017 fast"
+# TODO(user): verify this exact model ID on the Token Factory model
+# catalog page for DeepSeek V4.1 Flash 1017 fast; override via NEBIUS_MODEL env.
+DEFAULT_NEBIUS_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
+
+def _nebius_model():
+    return (os.environ.get("NEBIUS_MODEL") or os.environ.get("NEBIUS_MODEL_ID")
+            or DEFAULT_NEBIUS_MODEL).strip()
+
+def _nebius_extract(text):
+    """Call Nebius to extract deck fields. Returns (dict|None, latency_ms).
+    Any failure (no key, HTTP 402/no balance, timeout, bad JSON) -> None,
+    and the caller falls back to deterministic extraction."""
+    start = time.time()
+    def _ms():
+        return int(round((time.time() - start) * 1000))
+    key = os.environ.get("NEBIUS_API_KEY", "").strip()
+    if not key:
+        return None, _ms()
+    payload = json.dumps({
+        "model": _nebius_model(),
+        "messages": [
+            {"role": "system", "content":
+             "Extract a source-backed research card deck from the user's text. "
+             "Use only facts present in the text; never invent numbers, dates, "
+             "or sources. Reply with ONLY a JSON object with string keys: "
+             "title, what_happened, why_it_matters, caveat, source. "
+             "what_happened <= 60 words; why_it_matters <= 40 words; caveat "
+             "names what is undisclosed/unverified, or says to verify against "
+             "the primary source."},
+            {"role": "user", "content": text[:6000]},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 500,
+    }).encode("utf-8")
+    try:
+        req = urllib.request.Request(
+            NEBIUS_CHAT_URL, data=payload, method="POST",
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        content = data["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            return None, _ms()
+        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+        try:
+            fields = json.loads(content)
+        except ValueError:
+            m = re.search(r"\{.*\}", content, re.S)
+            if not m:
+                return None, _ms()
+            fields = json.loads(m.group(0))
+        out = {}
+        for k in ("title", "what_happened", "why_it_matters", "caveat"):
+            v = fields.get(k)
+            if not (isinstance(v, str) and v.strip()):
+                return None, _ms()
+            out[k] = v.strip()
+        src = fields.get("source") or fields.get("primary_source")
+        out["source"] = src.strip() if isinstance(src, str) and src.strip() else ""
+        return out, _ms()
+    except Exception:
+        return None, _ms()
+
+def _model_footer(kind, used_model, latency_ms):
+    if used_model:
+        return (f"Model: {NEBIUS_MODEL_DISPLAY} ({_nebius_model()}) via "
+                f"Nebius Token Factory · latency {latency_ms}ms")
+    if kind == "pasted":
+        return (f"Model: {NEBIUS_MODEL_DISPLAY} via Nebius Token Factory "
+                f"(fallback: deterministic extraction) · latency {latency_ms}ms")
+    return (f"Model pipeline: {NEBIUS_MODEL_DISPLAY} via Nebius Token Factory "
+            f"for pasted text · sample deck, deterministic extraction · "
+            f"latency {latency_ms}ms")
+
 URL_RE = re.compile(r"https?://[^\s]+")
 
 def _sentences(text):
@@ -42,15 +125,15 @@ def build_deck(raw: str) -> dict:
     for k in SAMPLES:
         if k in raw:
             raw = k; break
-    simulated, note = False, ""
+    simulated, note, kind = False, "", "pasted"
     if not raw:
-        raw, simulated, note = DEFAULT_SAMPLE, True, "Empty input: showing the built-in sample instead."
+        raw, simulated, note, kind = DEFAULT_SAMPLE, True, "Empty input: showing the built-in sample instead.", "sample"
     if raw in SAMPLES:
-        d = SAMPLES[raw]; simulated = True
+        d = SAMPLES[raw]; simulated = True; kind = "sample"
         title, source, date, text = d["title"], d["source"], d["date"], d["text"]
     elif URL_RE.fullmatch(raw):
         # Offline/demo path: never fetch blindly. Alternate = ask for pasted text, show sample structure.
-        d = SAMPLES[DEFAULT_SAMPLE]; simulated = True
+        d = SAMPLES[DEFAULT_SAMPLE]; simulated = True; kind = "sample"
         title, source, date, text = d["title"], f"Link received ({raw}) — fetch unavailable offline, sample shown", d["date"], d["text"]
         note = "Could not fetch that link in offline demo mode. Paste the article text instead; here is a sample deck so you can see the format."
     else:
@@ -65,15 +148,30 @@ def build_deck(raw: str) -> dict:
     what = " ".join(sents[:2])
     caveat = next((s for s in sents if any(k in s.lower() for k in ("not disclosed","not been","未披露","sample"))),
                   "Verify numbers against the primary source before posting.")
+    why = _why(title + " " + text)
+    used_model, latency_ms = False, 0
+    if kind == "pasted":
+        extracted, latency_ms = _nebius_extract(raw)
+        if extracted:
+            used_model = True
+            title = extracted["title"][:110]
+            what = extracted["what_happened"]
+            why = extracted["why_it_matters"]
+            caveat = extracted["caveat"]
+            if extracted["source"]:
+                source = extracted["source"]
+    footer = _model_footer(kind, used_model, latency_ms)
     deck = {
       "title": title, "what_happened": what, "primary_source": source, "date": date,
-      "why_it_matters": _why(title + " " + text), "caveat": caveat,
+      "why_it_matters": why, "caveat": caveat,
+      "model": _nebius_model(), "model_display": NEBIUS_MODEL_DISPLAY,
+      "model_used": used_model, "latency_ms": latency_ms, "model_footer": footer,
       "simulated": simulated, "note": note,
       "pages": [
         {"kind": "cover", "headline": title, "sub": "Frontier Cards · source-backed research deck"},
         {"kind": "content", "section": "What happened", "body": what[:280]},
-        {"kind": "content", "section": "Why it matters", "body": _why(title + " " + text)},
-        {"kind": "source", "section": "Primary source", "body": f"{source}" + (f" · {date}" if date else "") + f"\nCaveat: {caveat}"},
+        {"kind": "content", "section": "Why it matters", "body": why},
+        {"kind": "source", "section": "Primary source", "body": f"{source}" + (f" · {date}" if date else "") + f"\nCaveat: {caveat}\n{footer}"},
       ],
     }
     return deck
@@ -85,6 +183,7 @@ def deck_to_text(deck: dict) -> str:
              "Card deck: " + " → ".join(p["kind"] for p in deck["pages"])]
     if deck.get("note"): lines += ["", deck["note"]]
     if deck.get("simulated"): lines += ["[Sample/simulated data — paste real text for a real deck]"]
+    if deck.get("model_footer"): lines += ["", deck["model_footer"]]
     return "\n".join(lines)
 
 if __name__ == "__main__":
